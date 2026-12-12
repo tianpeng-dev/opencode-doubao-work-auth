@@ -44,9 +44,23 @@ test("首次请求及超过阈值的后续历史使用附件", () => {
   assert.ok(longer.attachment.includes("b".repeat(270000)));
 });
 
-test("不支持的图片和采样参数在发送前失败", () => {
+test("不支持的图片在发送前失败，采样参数被丢弃", () => {
   assert.throws(() => prepareRequest({ ...base, messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://example.com/a.png" } }] }] }), { status: 400 });
-  assert.throws(() => prepareRequest({ ...base, temperature: 0.5 }), { status: 400 });
+  const context = prepareRequest({ ...base, temperature: 0.5, top_p: 0.9 });
+  assert.equal(context.request.temperature, undefined);
+  assert.equal(context.request.top_p, undefined);
+});
+
+test("工具 schema 的 $schema 与重复 enum 在编译前被清理", () => {
+  const duplicate = { type: "function", function: { name: "switch_mode", parameters: { $schema: "https://json-schema.org/draft/2020-12/schema", type: "object", properties: { mode: { type: "string", enum: ["ask", "agent", "plan", "debug", "debug", "fast"] } }, required: ["mode"] } } };
+  const context = prepareRequest({ ...base, tools: [duplicate], tool_choice: "auto" });
+  assert.equal(context.toolsEnabled, true);
+  assert.ok(context.validators.get("switch_mode")({ mode: "debug" }));
+});
+
+test("response_format schema 的重复 enum 项在编译前去重", () => {
+  const context = prepareRequest({ ...base, response_format: { type: "json_schema", json_schema: { name: "mode", schema: { type: "object", properties: { mode: { type: "string", enum: ["ask", "agent", "debug", "debug"] } }, required: ["mode"] } } } });
+  assert.ok(context.outputValidator({ mode: "debug" }));
 });
 
 test("0.8 MB 历史和完整工具定义保存到附件", () => {

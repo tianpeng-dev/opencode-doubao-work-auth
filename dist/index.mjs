@@ -15977,6 +15977,25 @@ import { randomUUID as randomUUID4 } from "node:crypto";
 var import_ajv = __toESM(require_ajv(), 1);
 import { randomUUID } from "node:crypto";
 var ajv = new import_ajv.default({ strict: false, allErrors: true, validateFormats: false });
+function dedupeEnumValues(node, seen = new WeakSet) {
+  if (!node || typeof node !== "object" || seen.has(node))
+    return node;
+  seen.add(node);
+  if (node.$schema !== undefined)
+    delete node.$schema;
+  if (Array.isArray(node.enum)) {
+    const unique = [];
+    for (const value of node.enum) {
+      const key = JSON.stringify(value);
+      if (!unique.some((existing) => JSON.stringify(existing) === key))
+        unique.push(value);
+    }
+    node.enum = unique;
+  }
+  for (const value of Object.values(node))
+    dedupeEnumValues(value, seen);
+  return node;
+}
 var toolCall = object({ id: string2(), type: literal("function"), function: object({ name: string2(), arguments: string2() }) });
 var part = object({ type: literal("text"), text: string2() }).strict();
 var message = object({
@@ -16005,7 +16024,7 @@ function prepareRequest(input) {
   const request = parsed.data;
   for (const key of ["temperature", "top_p", "frequency_penalty", "presence_penalty", "logprobs", "top_logprobs", "seed", "stop", "logit_bias", "functions", "function_call"])
     if (request[key] !== undefined && request[key] !== null)
-      throw new ProviderError(`豆包桌面接口无法保证 ${key}，请移除此参数。`, 400, "unsupported_parameter");
+      delete request[key];
   const names = new Set;
   const validators = new Map;
   for (const tool of request.tools || []) {
@@ -16013,7 +16032,7 @@ function prepareRequest(input) {
       throw new ProviderError("工具名称重复。", 400, "invalid_tools");
     names.add(tool.function.name);
     try {
-      validators.set(tool.function.name, ajv.compile(tool.function.parameters));
+      validators.set(tool.function.name, ajv.compile(dedupeEnumValues(tool.function.parameters)));
     } catch (cause) {
       throw new ProviderError(`工具参数 Schema 无效：${cause.message}`, 400, "invalid_tools", { cause });
     }
@@ -16028,7 +16047,7 @@ function prepareRequest(input) {
     if (!resultFormat.json_schema?.schema)
       throw new ProviderError("json_schema 缺少 schema。", 400, "invalid_request");
     try {
-      outputValidator = ajv.compile(resultFormat.json_schema.schema);
+      outputValidator = ajv.compile(dedupeEnumValues(resultFormat.json_schema.schema));
     } catch (cause) {
       throw new ProviderError(`回复 Schema 无效：${cause.message}`, 400, "invalid_request", { cause });
     }
